@@ -16,21 +16,25 @@ RAM, 1440p. The `larp.exe` it builds needs a Zen 5 class CPU.
 
 Do not turn AVX on for the whole build: `.cargo/config.toml` says why.
 
-## Playing
+## Playing (AmericasLauncher)
 
-`Play-Custom.bat [kbm|xbox|ps] [nodefer]`, from the Larp folder.
+Settings > Custom Runners: this repository's address. Then Update Source, Build
+and Launch. The launcher starts `victory.exe` (`apps/victory`), which starts
+`larp.exe` with this fork's switches. It needs the launcher's Community CNF-Larp
+installed for the DLSS, FSR and D3D12 files.
+
+At the first start its saves and settings are copied to `%LOCALAPPDATA%\larp\data`.
+After that the two are separate.
 
 To see whether the workers help, stand in the same busy spot of the same save
-with and without `nodefer` for a few minutes each, and compare the F9 panel or
-the `fps` lines in `logs\`. If `nodefer` is faster, or only the worker mode
-crashes or shows glitches, set `LARP_DEFER_RECORD=0` in the launcher.
+with and without `LARP_DEFER_RECORD=0` in the runner's launch options. A scene in
+which the card is about 100% busy gains little from them.
 
 ## Updating from upstream
 
     git fetch upstream
     git merge upstream/main
     cargo test --release --workspace --locked
-    cargo build --release -p larp --locked
+    git push origin perf-custom
 
-Then copy `larp.exe` to `Larp\bin\` and `target\shader-replace\` to
-`Larp\bin\shader-replace\`.
+Then Update Source and Build in the launcher.
