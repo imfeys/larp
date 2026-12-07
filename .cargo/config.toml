@@ -3,3 +3,12 @@
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
+
+[target.x86_64-pc-windows-msvc]
+# perf-custom: this build is for one PC (Ryzen 7 9800X3D). Zen 5 scheduling,
+# BMI2, LZCNT, SSE4.2, but no AVX in ordinary code: several hooks into the
+# title save only xmm0-5 (`larp_track_cell`, `callhook`, `after`), so code of
+# ours that wrote ymm registers (or ran `vzeroupper`) there would change the
+# title's live upper halves. Code that asks for AVX2 at run time
+# (`shadow.rs`, blake3, memchr, zlib-rs) still uses it.
+rustflags = ["-C", "target-cpu=znver5", "-C", "target-feature=-avx"]
