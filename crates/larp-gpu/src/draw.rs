@@ -1721,6 +1721,14 @@ struct Span {
     shadow: std::sync::Arc<crate::shadow::Shadow>,
     from: std::collections::BTreeMap<u64, u32>,
     to: std::collections::BTreeMap<u64, u32>,
+    /// The span's ends, kept beside the maps: a pass refreshes each copy over
+    /// them, and working them out of the maps at every pass was most of the
+    /// spans' cost (thousands of tree descents a frame).
+    lowest: u64,
+    highest: u64,
+    /// `lowest`/`highest` must be worked out of the maps again: an end they
+    /// name was removed by [`Picks::take`].
+    dirty: bool,
 }
 
 /// Per host view heap: what each slot's buffer view reads, kept from pass to
@@ -1767,6 +1775,9 @@ impl Picks {
                         }
                     }
                 }
+                if *from == span.lowest || *to == span.highest {
+                    span.dirty = true;
+                }
                 if span.from.is_empty() {
                     self.spans.remove(&key);
                 }
@@ -1791,9 +1802,14 @@ impl Picks {
                 shadow: shadow.clone(),
                 from: Default::default(),
                 to: Default::default(),
+                lowest: u64::MAX,
+                highest: 0,
+                dirty: false,
             });
             *span.from.entry(*from).or_default() += 1;
             *span.to.entry(*to).or_default() += 1;
+            span.lowest = span.lowest.min(*from);
+            span.highest = span.highest.max(*to);
             self.views += 1;
         }
         self.by_watch.entry(picked.watch).or_default().insert(slot);
@@ -3942,11 +3958,18 @@ impl State {
         }
         // Per host copy, the span its picked views cover ([`Picks`]' own).
         let views = picks.views;
-        let spans: Vec<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> = picks
-            .spans
-            .values()
-            .filter_map(|span| Some((span.shadow.clone(), *span.from.keys().next()?, *span.to.keys().next_back()?)))
-            .collect();
+        let mut spans: Vec<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> =
+            Vec::with_capacity(picks.spans.len());
+        for span in picks.spans.values_mut() {
+            if span.dirty {
+                let Some(&low) = span.from.keys().next() else { continue };
+                let Some(&high) = span.to.keys().next_back() else { continue };
+                span.lowest = low;
+                span.highest = high;
+                span.dirty = false;
+            }
+            spans.push((span.shadow.clone(), span.lowest, span.highest));
+        }
         drop(kept);
         // Memory that is not write-watched is copied whole by every refresh.
         // It was once refreshed only every 120 frames (unmapped pages read
