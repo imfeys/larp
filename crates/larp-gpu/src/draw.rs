@@ -2248,6 +2248,57 @@ macro_rules! once {
     }};
 }
 
+/// The render targets and depth of one title call, their views read from
+/// the title's descriptor slots as the call is made ([`State::set_targets`]
+/// may run later, on a worker: `LARP_DEFER_RECORD`).
+pub(crate) struct TargetSet {
+    handles: Vec<u64>,
+    depth: u64,
+    views: Vec<crate::descriptor::RtvRecord>,
+    depth_view: Option<crate::descriptor::RtvRecord>,
+}
+
+impl TargetSet {
+    pub(crate) fn taken(handles: &[u64], depth: u64) -> Self {
+        let mut views = Vec::with_capacity(handles.len());
+        for &h in handles {
+            match crate::descriptor::rtv_record(h) {
+                Some(record) => views.push(record),
+                None => once!(
+                    handle = format_args!("{h:#x}"),
+                    "render target: no recorded view"
+                ),
+            }
+        }
+        TargetSet { handles: handles.to_vec(), depth, views, depth_view: crate::descriptor::dsv_record(depth) }
+    }
+
+    /// The title textures the views name.
+    pub(crate) fn resources(&self) -> Vec<crate::object::This> {
+        self.views.iter().chain(&self.depth_view).map(|view| view.resource).collect()
+    }
+}
+
+#[cfg(test)]
+mod target_set_tests {
+    use super::TargetSet;
+
+    /// A slot written again after the call does not change what was bound.
+    #[test]
+    fn views_are_those_of_the_call_not_of_a_later_write() {
+        let tag = u64::from(u32::from_le_bytes(*b"vRTV"));
+        // A view record: tag and flags, the resource, the description.
+        let mut slot: [u64; 16] = [0; 16];
+        (slot[0], slot[1]) = (tag, 0x1000);
+        let at = slot.as_mut_ptr();
+        let set = TargetSet::taken(&[at as u64], 0);
+        // SAFETY: the slot above.
+        unsafe { at.add(1).write_volatile(0x2000) };
+        assert_eq!(set.resources(), [0x1000 as crate::object::This]);
+        assert_eq!(TargetSet::taken(&[at as u64], 0).resources(), [0x2000 as crate::object::This]);
+    }
+}
+
 /// The scratch (or vertex-range) size `rects * factor * stride`, refusing
 /// overflow instead of wrapping: a wrapped size would hand the GPU a tiny
 /// buffer for a huge draw.
@@ -2679,25 +2730,15 @@ impl State {
     }
 
     /// Render targets and depth, set on the host list at once.
-    pub(crate) fn set_targets(&mut self, list: &HostList, handles: &[u64], depth: u64) {
+    pub(crate) fn set_targets(&mut self, list: &HostList, set: TargetSet) {
         if crate::host::host().is_none() {
             return;
         }
-        self.target_handles.clear();
-        self.target_handles.extend_from_slice(handles);
-        self.depth_handle = depth;
+        self.target_handles = set.handles;
+        self.depth_handle = set.depth;
         self.targets_set = true;
-        self.target_views.clear();
-        for &h in handles {
-            match crate::descriptor::rtv_record(h) {
-                Some(record) => self.target_views.push(record),
-                None => once!(
-                    handle = format_args!("{h:#x}"),
-                    "render target: no recorded view"
-                ),
-            }
-        }
-        self.depth_view = crate::descriptor::dsv_record(depth);
+        self.target_views = set.views;
+        self.depth_view = set.depth_view;
         if self.depth_view.is_some_and(|record| crate::resource::depth_and_unordered(record.resource)) {
             crate::resource::DEPTH_UNORDERED[1].fetch_add(1, Ordering::Relaxed);
         }

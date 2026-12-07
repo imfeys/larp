@@ -2638,7 +2638,13 @@ fn parse_copy_memo(raw: Option<&str>) -> bool {
 pub(crate) fn copy_memo() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = parse_copy_memo(std::env::var("LARP_COPY_MEMO").ok().as_deref());
+        let asked = parse_copy_memo(std::env::var("LARP_COPY_MEMO").ok().as_deref());
+        // The memo is a thread's own and cleared by the thread that closes or
+        // resets the list; with workers a list's commands run on several.
+        let on = asked && !crate::perf_flags::defer_worker();
+        if asked && !on {
+            tracing::warn!("descriptor: LARP_COPY_MEMO ignored with LARP_DEFER_RECORD=worker");
+        }
         if on {
             tracing::info!("descriptor: LARP_COPY_MEMO=1, per-list weak shadow copy memo enabled");
         }

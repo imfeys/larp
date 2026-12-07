@@ -2775,8 +2775,14 @@ mod state {
         };
         // SAFETY: the title passes a handle or null.
         let depth = unsafe { depth.as_ref() }.copied().unwrap_or(0);
-        let handles = handles.to_vec();
-        with_state(this, move |list, s| s.set_targets(list, &handles, depth));
+        if crate::host::host().is_none() {
+            return;
+        }
+        // The views are taken now, as D3D12 reads them at the call: the title
+        // may write another view to a slot before a queued command runs.
+        let set = crate::draw::TargetSet::taken(handles, depth);
+        super::keep(this, &set.resources());
+        with_state(this, move |list, s| s.set_targets(list, set));
     }
     pub(super) extern "system" fn draw(
         this: This,
@@ -2880,7 +2886,9 @@ extern "system" fn execute_indirect(
     let address = crate::resource::buffer_bytes(arguments).map(|(p, _)| p as u64 + offset);
     let counter = crate::resource::buffer_bytes(count).map(|(p, _)| p as u64 + count_offset);
     let counted = !count.is_null();
-    keep(this, &[signature]);
+    // The queued command reads the arguments and the count by address: their
+    // buffers stay until the list lets them go, as the signature does.
+    keep(this, &[signature, arguments, count]);
     let signature = signature as usize;
     if let ([[kind, ..]], Some(address)) = (args, address)
         && (count.is_null() || counter.is_some())
